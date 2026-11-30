@@ -282,6 +282,8 @@ Scope 8 (block)
 
 ## Web front-end
 
+**Live demo (GitHub Pages):** <https://moeez-umer.github.io/Compiler/> — runs the exact Python compiler (`src/` + `web/api.py`) in the browser via Pyodide and renders Graphviz parse trees via WebAssembly (`@viz-js/viz`). Deployed automatically from `main` via `.github/workflows/pages.yml` (`python web/build_pages.py --out _site`).
+
 An optional local web UI runs the exact same compiler pipeline as `src/main.py` with no extra packages (Python standard library plus the existing `graphviz` package for SVG parse trees). From the repo root, with `.venv` active:
 
 ```bash

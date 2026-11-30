@@ -151,14 +151,24 @@
     run();
   }
 
+  const backend = window.SMARTLANG_BACKEND || {
+    listSamples: () => fetchJson("/api/samples"),
+    getSample: (name) => fetchJson("/api/samples/" + encodeURIComponent(name)),
+    compile: (source) => fetchJson("/api/compile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: source }),
+    }),
+  };
+
   async function loadSamples() {
-    const reply = await fetchJson("/api/samples");
+    const reply = await backend.listSamples();
     const select = $("samples");
     for (const name of reply.samples) select.appendChild(new Option(name, name));
   }
 
   async function loadSample(name) {
-    const reply = await fetchJson("/api/samples/" + encodeURIComponent(name));
+    const reply = await backend.getSample(name);
     setSource(reply.source, "samples/" + reply.name, "");
     $("samples").value = reply.name;
     await run();
@@ -184,10 +194,8 @@
     document.body.dataset.runState = "running";
     setStatusMessage("Compiling\u2026", false);
     try {
-      const result = await fetchJson("/api/compile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: currentSource() }),
+      const result = await backend.compile(currentSource(), (msg) => {
+        if (seq === state.runSeq) setStatusMessage(msg, false);
       });
       if (seq !== state.runSeq) return;      // a newer run started meanwhile
       render(result);
@@ -587,9 +595,15 @@
     updateGutter();
     const params = new URLSearchParams(location.search);
     if (params.get("tab")) setTab(params.get("tab"));
+    if (backend.warmup) {
+      backend.warmup((msg, bad) => {
+        if (state.runSeq === 0) setStatusMessage(msg, Boolean(bad));
+      });
+    }
     try {
       await loadSamples();
-      if (params.get("sample")) await loadSample(params.get("sample"));
+      const initialSample = params.get("sample") || backend.defaultSample || "";
+      if (initialSample) await loadSample(initialSample);
     } catch (err) {
       setStatusMessage(String(err.message || err), true);
       document.body.dataset.runState = "failed";

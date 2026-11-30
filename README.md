@@ -280,6 +280,22 @@ Scope 8 (block)
 (none)
 ```
 
+## Web front-end
+
+An optional local web UI runs the exact same compiler pipeline as `src/main.py` with no extra packages (Python standard library plus the existing `graphviz` package for SVG parse trees). From the repo root, with `.venv` active:
+
+```bash
+python web/server.py
+```
+
+Output:
+
+```text
+SmartLang web front-end on http://127.0.0.1:8000  (Ctrl+C to stop)
+```
+
+Then open `http://127.0.0.1:8000` in a browser. Pass `--port N` to use another port on `127.0.0.1` (the server never listens on other interfaces, writes nothing to disk, and enforces a 256 KB request body limit).
+
 ## Report assets
 
 From the repo root, with `.venv` active:

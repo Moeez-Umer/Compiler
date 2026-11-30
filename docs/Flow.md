@@ -2,7 +2,7 @@
 
 Tags: `[PLANNED]` until built, then `[BUILT]`.
 
-## 1. Pipeline diagram [BUILT: source → lexer → parser (with error recovery) → semantic (5a and 5b) → tacgen → main.py (Phase 7: `--all` default, fixed section order)]
+## 1. Pipeline diagram [BUILT: source → lexer → parser (with error recovery) → semantic (5a and 5b) → tacgen → main.py (Phase 7: `--all` default, fixed section order) + additive web/ front-end (Phase 10)]
 
 ```mermaid
 flowchart LR
@@ -11,6 +11,7 @@ flowchart LR
     PAR -->|"Program tree"| SEM["semantic.py<br/>analyze"]
     SEM -->|"annotated tree + SymbolTable"| TAC["tacgen.py<br/>generate"]
     TAC -->|"list of TAC lines"| OUT["main.py output"]
+    OUT -.->|"reuses run_pipeline &<br/>build_*_section"| WEB["web/api.py → web/server.py<br/>(127.0.0.1, Phase 10)"]
 
     LEX -.->|"Lexical errors"| ERR[("ErrorCollector")]
     PAR -.->|"Syntax errors"| ERR
@@ -158,5 +159,15 @@ Exit codes: 0 no errors, 1 any compile error, 2 usage or file error (Python < 3.
 - **`tests/test_edge_cases.py` [BUILT]**: Byte-level and boundary tests for empty files, comment-only files, `CRLF` vs. `LF` vs. lone `\r`, tabs, missing trailing newline, UTF-8 BOM at start (`read_source` strips one leading BOM via `encoding="utf-8-sig"`, D-045) and in the middle, non-ASCII inside and outside comments, 30-level nested expressions, 100-level nested blocks, a generated 1000+ line program, and parenthesis/brace recursion-limit boundaries.
 - **`tests/test_fuzz_pipeline.py` [BUILT]**: Fixed-seed (`random.Random(426)`) full-pipeline fuzzer running 1500 random raw-text inputs and 4000 source-span mutants (`delete`, `duplicate`, `swap`, `operator`, `type`) under a 2.0 s per-case `SIGVTALRM` timer, asserting stage coverage minimums and TAC well-formedness (D-046).
 - **`report/make_test_table.py`, `report/make_assets.py`, `report/code_review.py` [BUILT]**: Generate `report/assets/test_table.md` (104 rows), four parse-tree PNGs, five CLI `.txt` captures, `report/assets/spec_program.tac`, and the Rule 10 static code review report.
+
+## 8. Local web front-end (Phase 10) [BUILT]
+
+Additive layer under `web/` (`src/` untouched; D-050 to D-055):
+
+- **`web/api.py` [BUILT]**: `compile_source(source, with_svg=True) -> dict` strips one leading UTF-8 BOM (matching `read_source`), calls `src.main.run_pipeline` and `src.main.build_sections(compiled, set())`, and derives stage statuses, tokens, errors, `tree_text`, `symbols_text`, `tac`, `terminal`, `stderr`, and `elapsed_ms` directly from `src/main.py`'s section builders. When `with_svg=True`, renders `tree_to_dot(compiled.tree)` in memory via `graphviz.Source(...).pipe(format="svg")`, falling back to `tree_svg: None` + `tree_note` if `dot` is missing, `tree_ok` is `False`, or the AST has `> 1500` nodes.
+- **`web/server.py` [BUILT]**: Standard-library `ThreadingHTTPServer` (`LocalServer`) bound strictly to `127.0.0.1` (default port `8000`, optional `--port`). Sets `sys.dont_write_bytecode = True`, skips reverse DNS in `server_bind`, configures a 64 MB worker thread stack inside `make_server()`, enforces a 256 KB body limit (HTTP 413), validates JSON/string inputs (HTTP 400), whitelists `web/static/*` and `samples/*.sl` via exact `os.listdir` membership (HTTP 404 on traversal), catches all unexpected exceptions as HTTP 500 JSON without tracebacks, and attaches a strict `Content-Security-Policy` plus `X-Content-Type-Options: nosniff`.
+- **`web/static/{index.html, app.js, style.css}` [BUILT]**: Vanilla offline UI with OS light/dark theme (`prefers-color-scheme`), line-numbered editor (upload, drag-and-drop, CRLF preservation, non-UTF-8 `U+FFFD` warning, sample selector, `Ctrl+Enter`), 4-stage pipeline strip, 6 output tabs (Tokens with type filter & `INVALID` highlight, Parse tree SVG `<img src="blob:...">` with pan/zoom/fit/download & text toggle, Symbol tables per scope with `<pre>` fallback, clickable Errors colouring lines in the editor, TAC with label highlights & Copy, and exact CLI Terminal output + stderr), and status bar (exit code, elapsed ms, stderr). Zero `innerHTML` and zero inline `style=` attributes.
+- **`tests/test_web.py` [BUILT]**: Starts `make_server(0, quiet=True)` in a daemon thread; verifies CLI parity via subprocess over all 109 `.sl` files (`samples/`, `tests/valid`, `tests/invalid`, `tests/golden`) plus BOM, CRLF, 3000-term chain, deep brace nesting, empty source, and `RecursionError` safety net; tests SVG rendering/limits/missing `dot`, 413/400/500 responses, path traversal 404s, `127.0.0.1` binding, CSP static audit, and zero disk writes.
+
 
 

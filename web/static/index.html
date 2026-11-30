@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartLang compiler</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <h1 class="brand">SmartLang <span class="brand-sub">compiler front-end</span></h1>
+  <ol id="pipeline" class="pipeline" aria-label="Pipeline stages">
+    <li class="stage" data-stage="lexer"><span class="stage-name">Lexer</span><span class="stage-status">not run</span></li>
+    <li class="arrow" aria-hidden="true">&rarr;</li>
+    <li class="stage" data-stage="parser"><span class="stage-name">Parser</span><span class="stage-status">not run</span></li>
+    <li class="arrow" aria-hidden="true">&rarr;</li>
+    <li class="stage" data-stage="semantic"><span class="stage-name">Semantic</span><span class="stage-status">not run</span></li>
+    <li class="arrow" aria-hidden="true">&rarr;</li>
+    <li class="stage" data-stage="tac"><span class="stage-name">TAC</span><span class="stage-status">not run</span></li>
+  </ol>
+</header>
+
+<main class="layout">
+  <section class="editor-pane" aria-label="Source">
+    <div class="toolbar">
+      <label class="field">Sample
+        <select id="samples"><option value="">Choose a sample&hellip;</option></select>
+      </label>
+      <button type="button" id="upload-btn">Upload&hellip;</button>
+      <input type="file" id="file-input" accept=".sl,.txt,text/plain" hidden>
+      <span id="file-name" class="file-name"></span>
+      <button type="button" id="run-btn" class="primary" title="Run (Ctrl+Enter)">Run <kbd>Ctrl+Enter</kbd></button>
+    </div>
+    <div id="file-warning" class="warning" role="alert" hidden></div>
+    <div id="editor" class="editor">
+      <div id="gutter" class="gutter" aria-hidden="true"></div>
+      <div class="code-wrap">
+        <div id="line-band" class="line-band" hidden></div>
+        <textarea id="source" class="code" wrap="off" spellcheck="false" autocapitalize="off"
+                  autocomplete="off" aria-label="SmartLang source code"
+                  placeholder="Type SmartLang code, pick a sample, upload a .sl file or drop one here."></textarea>
+      </div>
+      <div id="drop-hint" class="drop-hint" hidden>Drop the file to load it</div>
+    </div>
+  </section>
+
+  <section class="output-pane" aria-label="Compiler output">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" class="tab" data-tab="tokens" aria-selected="true">Tokens <span class="count" id="count-tokens"></span></button>
+      <button type="button" role="tab" class="tab" data-tab="tree" aria-selected="false">Parse tree</button>
+      <button type="button" role="tab" class="tab" data-tab="symbols" aria-selected="false">Symbol tables</button>
+      <button type="button" role="tab" class="tab" data-tab="errors" aria-selected="false">Errors <span class="count" id="count-errors"></span></button>
+      <button type="button" role="tab" class="tab" data-tab="tac" aria-selected="false">TAC</button>
+      <button type="button" role="tab" class="tab" data-tab="terminal" aria-selected="false">Terminal output</button>
+    </div>
+
+    <div class="panel" id="panel-tokens" role="tabpanel">
+      <div class="panel-tools">
+        <label class="field">Type <select id="token-filter"><option value="">All types</option></select></label>
+        <span id="token-summary" class="muted"></span>
+      </div>
+      <div class="scroll">
+        <table class="grid" id="token-table">
+          <thead><tr><th class="num">#</th><th>Type</th><th>Lexeme</th><th class="num">Line</th><th class="num">Col</th></tr></thead>
+          <tbody id="token-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-tree" role="tabpanel" hidden>
+      <div class="panel-tools">
+        <button type="button" id="zoom-in" title="Zoom in">+</button>
+        <button type="button" id="zoom-out" title="Zoom out">&minus;</button>
+        <button type="button" id="zoom-fit">Fit</button>
+        <button type="button" id="zoom-reset">100%</button>
+        <span id="zoom-level" class="muted"></span>
+        <button type="button" id="download-svg">Download SVG</button>
+        <label class="field toggle"><input type="checkbox" id="tree-text-toggle"> Text view</label>
+      </div>
+      <p id="tree-note" class="note" hidden></p>
+      <div id="tree-viewport" class="tree-viewport"><img id="tree-img" alt="Parse tree drawn by Graphviz" draggable="false"></div>
+      <pre id="tree-text" class="scroll mono" hidden></pre>
+    </div>
+
+    <div class="panel" id="panel-symbols" role="tabpanel" hidden>
+      <div id="symbols-out" class="scroll"></div>
+    </div>
+
+    <div class="panel" id="panel-errors" role="tabpanel" hidden>
+      <ul id="error-list" class="error-list scroll"></ul>
+    </div>
+
+    <div class="panel" id="panel-tac" role="tabpanel" hidden>
+      <div class="panel-tools">
+        <button type="button" id="copy-tac">Copy</button>
+        <span id="tac-summary" class="muted"></span>
+      </div>
+      <pre id="tac-out" class="scroll mono"></pre>
+    </div>
+
+    <div class="panel" id="panel-terminal" role="tabpanel" hidden>
+      <div class="panel-tools">
+        <span class="muted">Exactly what <code>python src/main.py FILE</code> prints (no flags).</span>
+      </div>
+      <div class="scroll">
+        <pre id="stderr-out" class="mono stderr-block" hidden></pre>
+        <pre id="terminal-out" class="mono"></pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="statusbar">
+  <span id="status-exit" class="badge">not run</span>
+  <span id="status-time" class="muted"></span>
+  <span id="status-stderr" class="stderr-inline" hidden></span>
+  <span id="status-msg" class="status-msg"></span>
+</footer>
+</body>
+</html>

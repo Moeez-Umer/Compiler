@@ -659,11 +659,77 @@ Changes to SPEC.md or frozen interfaces must be logged here.
   - (+) Report diagrams are present immediately in a fresh clone even without running `report/make_assets.py` or installing Graphviz.
   - (-) Re-running `python report/make_assets.py` marks the tracked PNGs as modified if Graphviz renders slightly different bytes across machines.
 
+## D-050 Approved `web/` folder for the Phase 10 local web front-end
+
+- **Context**: SPEC section 4 fixes the folder tree (`src/`, `tests/`, `samples/`, `docs/`, `report/`). Phase 10 adds an optional local browser UI without touching `src/`.
+- **Options considered**:
+  1. Put web modules inside `src/`.
+  2. Add a new top-level `web/` folder (`web/__init__.py`, `web/api.py`, `web/server.py`, `web/static/{index.html,app.js,style.css}`) outside `src/`.
+- **Decision**: Option 2 (explicitly approved by the user). Keeping `web/` separate leaves the compiler package in `src/` completely untouched and keeps the web UI strictly additive.
+- **Trade-offs**:
+  - (+) Zero risk of regressions in `src/`; easy to explain in a viva that the compiler core has no web dependency.
+  - (-) One extra top-level folder beyond SPEC section 4 (documented here).
+
+## D-051 No new dependencies for the web front-end
+
+- **Context**: SPEC section 3 restricts the project to Python's standard library plus `graphviz` and `pytest`.
+- **Options considered**:
+  1. Introduce Flask/FastAPI on the backend or a JS bundler / CDN library (e.g., CodeMirror, D3) on the frontend.
+  2. Use only Python's standard library (`http.server`, `json`, `threading`, `argparse`, `urllib.parse`), the existing `graphviz` package for SVG rendering, and vanilla HTML/CSS/JS with zero npm packages and zero CDN links.
+- **Decision**: Option 2. Everything works offline with the existing `.venv` and `requirements.txt` unchanged.
+- **Trade-offs**:
+  - (+) Zero supply-chain or setup friction; works completely offline; easy to inspect in a viva.
+  - (-) The source editor is a plain `<textarea>` with a synchronized line-number gutter rather than a syntax-highlighting code editor.
+
+## D-052 Standard-library `ThreadingHTTPServer`, 64 MB worker thread stack, and DNS bypass
+
+- **Context**: The server must handle concurrent requests locally without external frameworks, never crash on deeply nested SmartLang programs, and write nothing to disk.
+- **Options considered**:
+  1. Single-threaded `HTTPServer` with default thread/process stack.
+  2. `ThreadingHTTPServer` subclass (`LocalServer`) with `threading.stack_size(64 * 1024 * 1024)` set inside `make_server()`, `sys.dont_write_bytecode = True`, a 10 s per-request socket timeout, `server_bind` skipping `socket.getfqdn()`, and a top-level `try/except Exception` returning HTTP 500 JSON without a traceback.
+- **Decision**: Option 2. Setting `threading.stack_size(64 MB)` inside `make_server()` ensures both `python web/server.py` and `tests/test_web.py` give worker threads enough C stack to hit Python's `RecursionError` cleanly on deep inputs instead of segfaulting on macOS's small default pthread stack. Overriding `server_bind` skips reverse-DNS lookup on `127.0.0.1` (which otherwise stalled startup by ~4.4 s).
+- **Trade-offs**:
+  - (+) Concurrent requests work; deep inputs return clean JSON errors; instant startup with no DNS traffic; zero `__pycache__` writes from `python web/server.py`.
+  - (-) `ThreadingHTTPServer` worker threads sit ~9 Python call frames deeper above `parse()` than `src/main.py`, so on extreme brace nesting (`600` `{`), the `RecursionError` fires ~3 blocks earlier (Col 339 vs. Col 342 in CLI). Exit code, stderr, skipped stages, and all other output remain identical.
+
+## D-053 Graphviz SVG rendering via `<img src="blob:...">` and a 1500-node cap
+
+- **Context**: The Parse tree tab needs an interactive zoomable/pannable SVG built from `src.tree_export.tree_to_dot` without writing temporary files, without letting Graphviz hang on huge trees, and without risking script injection via inline SVG DOM.
+- **Options considered**:
+  1. Inject raw `<svg>` markup directly into the page DOM (`innerHTML` or `DOMParser`).
+  2. Pipe DOT to `graphviz.Source(dot).pipe(format="svg")` in memory, reject trees with `> 1500` nodes (counted iteratively with an explicit stack) or `tree_ok=False` / missing `dot` by returning `tree_svg: null` plus `tree_note`, and render the SVG in the browser as `<img src="blob:...">` with CSSOM `transform` for pan/zoom and the same Blob URL for Download SVG.
+- **Decision**: Option 2. Rendering SVG inside an `<img>` isolates it from the document DOM (scripts inside an SVG image cannot execute), obeys `img-src 'self' blob:` under CSP, and keeps `app.js` free of HTML/SVG parsing.
+- **Trade-offs**:
+  - (+) Safe under strict CSP; zero temporary files on disk; large or overly deep trees fall back cleanly to the Text view with an explanatory note.
+  - (-) Individual SVG nodes cannot be clicked as DOM elements (pan/zoom and Download SVG still work smoothly).
+
+## D-054 Localhost-only binding, strict Content-Security-Policy, and whitelist routing
+
+- **Context**: Even a local compiler UI can be targeted by CSRF, path traversal, or XSS from crafted `.sl` inputs (e.g., `// <script>alert(1)</script>` or error messages echoing lexemes).
+- **Options considered**:
+  1. Rely on path normalization (`os.path.normpath`) and HTML escaping helpers with `innerHTML`.
+  2. Bind strictly to `127.0.0.1`; serve `/static/<file>` and `/api/samples/<name>` only when the exact filename appears in `os.listdir(...)` with an allowed suffix; cap `POST /api/compile` bodies at 256 KB (HTTP 413) with a mandatory numeric `Content-Length` (HTTP 400); send a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`) and `X-Content-Type-Options: nosniff`; insert all text via `textContent`/`createElement` (zero `innerHTML`) and adjust dynamic styles only via `element.style` (CSSOM, zero `style="..."` attributes).
+- **Decision**: Option 2. Verified both by a static test in `tests/test_web.py` and by loading all three demo pages in headless Chrome with `--enable-logging=stderr --log-level=0` (0 CSP violations, 0 console errors, with a positive control confirming Chrome logs CSP violations to stderr).
+- **Trade-offs**:
+  - (+) Immune to `..` / `%2e%2e` path traversal, XSS from source/error text, and clickjacking.
+  - (-) Not accessible from other machines on the LAN (intentional; local-only tool).
+
+## D-055 CLI/Web parity via direct reuse of `src/main.py` builders and 109-file subprocess tests
+
+- **Context**: The web UI must never drift from `python src/main.py` on pipeline gating, error ordering/formatting, skip reasons, or terminal text, while `src/` must remain untouched.
+- **Options considered**:
+  1. Re-implement pipeline gating and section formatting inside `web/api.py`.
+  2. Import `run_pipeline`, `build_sections`, `build_tree_section`, `build_symbols_section`, `build_tac_section`, `EXIT_OK`, and `EXIT_COMPILE_ERROR` directly from `src/main.py` and `tree_to_dot` from `src/tree_export.py`; mirror only the inline exit-code rule, leading-BOM strip (`\ufeff`), and `RecursionError` safety net from `run()`/`read_source()`; and verify exact parity in `tests/test_web.py` against `python src/main.py` run as a subprocess over all 109 `.sl` files plus explicit BOM, CRLF, 3000-term chain, deep brace nesting, and empty-source cases (with `with_svg=False` on the 109-file sweep and dedicated SVG tests).
+- **Decision**: Option 2.
+- **Trade-offs**:
+  - (+) Section formatting and pipeline policy have a single source of truth in `src/main.py`; any formatting drift breaks 114 parity tests immediately (verified with a mutation check).
+  - (-) `web/api.py` depends on `src/main.py`'s helper functions (`run_pipeline`, `build_sections`, `build_*_section`), which are internal to `main.py` rather than listed in `docs/interfaces.md`.
+
 ---
 
 ## Known limitations
 
-One-line summary of every limitation logged across Phases 1–8:
+One-line summary of every limitation logged across Phases 1–10:
 
 - **No short-circuit boolean TAC (D-005)**: `&&` and `||` are emitted as plain binary TAC instructions, so both operands are always evaluated.
 - **Glued numbers and lone dot (D-012)**: A run starting with a digit (or `.` + digit) followed by letters/dots such as `3.foo` is scanned as one `INVALID` token (`glued to letters`), while a lone `.` is an `Invalid character '.'`.
@@ -686,5 +752,8 @@ One-line summary of every limitation logged across Phases 1–8:
 - **`--tree-png` path cannot start with `-` (D-043)**: `parse_args` treats any argument starting with `-` after `--tree-png` as a missing path (exit code 2).
 - **BOM stripped only at file start by `read_source` (D-045)**: `read_source` strips a single leading UTF-8 BOM (`utf-8-sig`), whereas `U+FEFF` inside a file (or passed directly to `tokenize` in memory) is reported as `Invalid character '\ufeff'`.
 - **Python 3.10+ version guard covers `src/main.py` only (D-047, D-048)**: Running `python src/main.py` on Python < 3.10 exits cleanly with code 2 and a one-line stderr error, whereas running `pytest` under Python 3.9 still fails at collection when test modules import `src.*` directly.
+- **Web worker-thread recursion depth offset (D-052)**: Because `ThreadingHTTPServer` worker threads add ~9 Python call frames above `parse()`, extreme brace nesting (`600` `{`) hits Python's recursion limit ~3 blocks earlier in the web server than in the CLI (Col 339 vs. Col 342); exit code, stderr, skipped stages, and all other sections match.
+- **Web SVG tree cap of 1500 nodes (D-053)**: Parse trees with more than 1500 AST nodes (or too deep for recursive `tree_to_dot`, or when `dot` is missing) omit the SVG (`tree_svg: null`) and display `tree_note` while falling back to the Text view.
+- **Web editor non-UTF-8 file uploads (Phase 10)**: Uploading a non-UTF-8 file shows a visible warning that `python src/main.py` would exit with code 2, and previews the replacement-character (`U+FFFD`) decode instead of aborting.
 - **Semantic checks out of SPEC scope (SPEC section 8)**: Use of uninitialized variables, unreachable statements after `return`, and division/modulo by literal zero are intentionally not checked.
 
